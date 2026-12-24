@@ -12,7 +12,7 @@
   button { font-size:16px; padding:10px; margin:4px; border-radius:8px; border:0; background:#ffd23f; font-weight:bold; }
   canvas { width:100%; max-width:480px; background:#2e8b3d; border:3px solid #fff; border-radius:8px; touch-action:none; }
   #game { display:none; }
-  #gbtn { display:flex; justify-content:center; margin:10px 0; }
+  #gbtn { display:flex; justify-content:center; margin:10px 0; min-height:44px; align-items:center; }
   .list { background:rgba(0,0,0,.35); border-radius:8px; padding:8px; margin:8px 0; text-align:left; font-size:14px; }
 </style>
 </head>
@@ -36,7 +36,9 @@
   </div>
 </div>
 <script>
+// ★ 여기에 Google 클라이언트 ID를 넣으세요 (예: 1234567-abc.apps.googleusercontent.com)
 var CLIENT_ID = '여기에_클라이언트ID';
+
 var user = localStorage.getItem('user');
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -60,13 +62,19 @@ function logout() {
   if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
   location.reload();
 }
+
 function initGoogle() {
+  if (CLIENT_ID.indexOf('apps.googleusercontent.com') < 0) {
+    $('gbtn').textContent = 'Google 클라이언트 ID가 설정되지 않았습니다';
+    return;
+  }
   var tries = 0;
   (function wait() {
     if (window.google && google.accounts && google.accounts.id) {
       google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onGoogle });
       google.accounts.id.renderButton($('gbtn'), { theme:'filled_blue', size:'large', locale:'ko' });
     } else if (tries++ < 50) setTimeout(wait, 100);
+    else $('gbtn').textContent = 'Google 스크립트를 불러오지 못했습니다';
   })();
 }
 
@@ -100,4 +108,78 @@ function reset() {
   ball = { x: W/2, y: H/2, r: 10, vx: 0, vy: 0 };
 }
 function startGame() {
-  cancelAnimationFrame(raf); clearInterval(timer
+  cancelAnimationFrame(raf); clearInterval(timer);
+  my = 0; cp = 0; timeLeft = 60; running = true; reset(); updateScore();
+  timer = setInterval(function(){ timeLeft--; updateScore(); if (timeLeft <= 0) endGame(); }, 1000);
+  loop();
+}
+function updateScore() { $('score').textContent = '나 ' + my + ' : ' + cp + ' 컴퓨터  ⏱ ' + timeLeft + 's'; }
+function endGame() {
+  running = false; clearInterval(timer);
+  var all = load();
+  all.push({ user:user, my:my, cpu:cp, date:new Date().toLocaleString('ko-KR') });
+  localStorage.setItem('scores', JSON.stringify(all.slice(-500)));
+  refresh();
+  alert('경기 종료! ' + my + ' : ' + cp);
+}
+
+function move(e) {
+  e.preventDefault();
+  var rect = cv.getBoundingClientRect();
+  var t = e.touches ? e.touches[0] : e;
+  player.x = (t.clientX - rect.left) * (W / rect.width);
+  player.y = (t.clientY - rect.top) * (H / rect.height);
+  player.x = Math.max(player.r, Math.min(W - player.r, player.x));
+  player.y = Math.max(H/2, Math.min(H - player.r, player.y));
+}
+cv.addEventListener('touchstart', move, { passive:false });
+cv.addEventListener('touchmove', move, { passive:false });
+cv.addEventListener('mousemove', function(e){ if (e.buttons) move(e); });
+cv.addEventListener('mousedown', move);
+
+function hit(p) {
+  var dx = ball.x - p.x, dy = ball.y - p.y, d = Math.hypot(dx, dy);
+  if (d < p.r + ball.r) {
+    var nx = dx/(d||1), ny = dy/(d||1);
+    ball.vx = nx*8; ball.vy = ny*8;
+    ball.x = p.x + nx*(p.r+ball.r);
+    ball.y = p.y + ny*(p.r+ball.r);
+  }
+}
+function update() {
+  ball.x += ball.vx; ball.y += ball.vy;
+  ball.vx *= 0.99; ball.vy *= 0.99;
+  if (ball.x < ball.r || ball.x > W - ball.r) { ball.vx *= -1; ball.x = Math.max(ball.r, Math.min(W - ball.r, ball.x)); }
+  var inGoal = Math.abs(ball.x - W/2) < goalW/2;
+  if (ball.y < ball.r) {
+    if (inGoal) { my++; updateScore(); reset(); return; }
+    ball.vy *= -1; ball.y = ball.r;
+  }
+  if (ball.y > H - ball.r) {
+    if (inGoal) { cp++; updateScore(); reset(); return; }
+    ball.vy *= -1; ball.y = H - ball.r;
+  }
+  var tx = ball.y < H/2 ? ball.x : W/2;
+  var ty = ball.y < H/2 ? ball.y - 20 : 80;
+  cpu.x += Math.sign(tx - cpu.x) * Math.min(3, Math.abs(tx - cpu.x));
+  cpu.y += Math.sign(ty - cpu.y) * Math.min(3, Math.abs(ty - cpu.y));
+  cpu.y = Math.max(cpu.r, Math.min(H/2, cpu.y));
+  hit(player); hit(cpu);
+}
+function circ(o, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, 7); ctx.fill(); }
+function draw() {
+  ctx.fillStyle = '#2e8b3d'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, H/2); ctx.lineTo(W, H/2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W/2, H/2, 40, 0, 7); ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(W/2 - goalW/2, 0, goalW, 6);
+  ctx.fillRect(W/2 - goalW/2, H - 6, goalW, 6);
+  circ(player, '#3498db'); circ(cpu, '#e74c3c'); circ(ball, '#fff');
+}
+function loop() { if (!running) return; update(); draw(); raf = requestAnimationFrame(loop); }
+
+if (user) showGame(); else initGoogle();
+</script>
+</body>
+</html>
