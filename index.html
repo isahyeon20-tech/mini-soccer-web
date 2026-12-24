@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>미니 축구 웹</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  * { box-sizing: border-box; touch-action: manipulation; }
+  body { margin:0; font-family:sans-serif; background:#0b3d1e; color:#fff; text-align:center; }
+  .box { max-width:480px; margin:0 auto; padding:12px; }
+  button { font-size:16px; padding:10px; margin:4px; border-radius:8px; border:0; background:#ffd23f; font-weight:bold; }
+  canvas { width:100%; max-width:480px; background:#2e8b3d; border:3px solid #fff; border-radius:8px; touch-action:none; }
+  #game { display:none; }
+  #gbtn { display:flex; justify-content:center; margin:10px 0; }
+  .list { background:rgba(0,0,0,.35); border-radius:8px; padding:8px; margin:8px 0; text-align:left; font-size:14px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h2>⚽ 미니 축구 웹</h2>
+  <div id="auth">
+    <div id="gbtn"></div>
+    <div>— 또는 —</div>
+    <button onclick="guest()">게스트로 시작</button>
+    <p id="msg"></p>
+  </div>
+  <div id="game">
+    <div>👤 <span id="me"></span> <button onclick="logout()">로그아웃</button></div>
+    <div id="score"></div>
+    <canvas id="c" width="360" height="520"></canvas>
+    <p>화면을 터치/드래그해서 이동 · 공에 닿으면 슛!</p>
+    <button onclick="startGame()">새 경기 (60초)</button>
+    <div class="list"><b>🏆 랭킹 (이 기기)</b><div id="rank"></div></div>
+    <div class="list"><b>📒 내 기록</b><div id="mine"></div></div>
+  </div>
+</div>
+<script>
+var CLIENT_ID = '여기에_클라이언트ID';
+var user = localStorage.getItem('user');
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function load(){ try { return JSON.parse(localStorage.getItem('scores') || '[]'); } catch(e){ return []; } }
+
+function parseJwt(t) {
+  var b = t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+  return JSON.parse(decodeURIComponent(escape(atob(b))));
+}
+function onGoogle(resp) {
+  try {
+    var p = parseJwt(resp.credential);
+    user = p.name || (p.email || 'user').split('@')[0];
+    localStorage.setItem('user', user);
+    showGame();
+  } catch (e) { $('msg').textContent = 'Google 로그인 실패'; }
+}
+function guest() { user = '게스트'; localStorage.setItem('user', user); showGame(); }
+function logout() {
+  localStorage.removeItem('user');
+  if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
+  location.reload();
+}
+function initGoogle() {
+  var tries = 0;
+  (function wait() {
+    if (window.google && google.accounts && google.accounts.id) {
+      google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onGoogle });
+      google.accounts.id.renderButton($('gbtn'), { theme:'filled_blue', size:'large', locale:'ko' });
+    } else if (tries++ < 50) setTimeout(wait, 100);
+  })();
+}
+
+function showGame() {
+  $('auth').style.display = 'none';
+  $('game').style.display = 'block';
+  $('me').textContent = user;
+  refresh(); startGame();
+}
+
+function refresh() {
+  var all = load(), by = {};
+  all.forEach(function(s){
+    var u = by[s.user] = by[s.user] || { name:s.user, wins:0, goals:0 };
+    u.goals += s.my; if (s.my > s.cpu) u.wins++;
+  });
+  var r = Object.keys(by).map(function(k){ return by[k]; })
+    .sort(function(a,b){ return b.wins - a.wins || b.goals - a.goals; }).slice(0,10);
+  $('rank').innerHTML = r.map(function(x,i){ return (i+1)+'. '+esc(x.name)+' - '+x.wins+'승 / '+x.goals+'골'; }).join('<br>') || '없음';
+  var m = all.filter(function(s){ return s.user === user; }).slice(-20).reverse();
+  $('mine').innerHTML = m.map(function(x){ return esc(x.date)+' → '+x.my+':'+x.cpu; }).join('<br>') || '없음';
+}
+
+var cv = $('c'), ctx = cv.getContext('2d');
+var W = cv.width, H = cv.height, goalW = 120;
+var player, cpu, ball, my, cp, timeLeft, timer, raf, running = false;
+
+function reset() {
+  player = { x: W/2, y: H-80, r: 18 };
+  cpu = { x: W/2, y: 80, r: 18 };
+  ball = { x: W/2, y: H/2, r: 10, vx: 0, vy: 0 };
+}
+function startGame() {
+  cancelAnimationFrame(raf); clearInterval(timer
